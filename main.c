@@ -24,10 +24,11 @@
 #define STATUS_LED 20
 #define OPTO 28
 #define STEP_DELAY_MS 3
+#define OFFSET_STEPS 150 // 150 tested
 
 // The dispenser wheel measured 4096 half-steps per revolution.
 #define MIN_REV_STEPS 4000
-#define MAX_REV_STEPS 4200
+#define MAX_REV_STEPS 4300
 
 typedef enum {
     IDLE,
@@ -190,7 +191,8 @@ static bool testMotor(void)
     if (steps == 0) {
         puts("Opto timeout. Check motor movement and GP28.");
     } else {
-        printf("Steps per revolution: %d\n", steps);
+        printf("Steps per revolution: %d | Offset : %d\n",
+       steps, OFFSET_STEPS);
     }
     return steps > 0;
 }
@@ -244,7 +246,7 @@ static bool sendCommand(const char *command, const char *prefix, char line[REPLY
     return false;
 }
 
-// Check the eight hex pairs and print the ID in lowercase without colons.
+// Check the eight hex pairs and print the ID
 static bool printDevEui(const char *value)
 {
     char id[17];
@@ -347,7 +349,15 @@ static int measureRevolution(void)
         if (previous && !current) {
             if (firstEdge < 0) {
                 firstEdge = step;
-            } else if (step - firstEdge >= MIN_REV_STEPS) {
+            }
+            else if (step - firstEdge >= MIN_REV_STEPS) {
+                for (int i = 0; i < OFFSET_STEPS; i++) {
+                    setCoils(halfStep[phase][0], halfStep[phase][1],
+                             halfStep[phase][2], halfStep[phase][3]);
+                    sleep_ms(STEP_DELAY_MS);
+                    phase = (phase + 1) % 8;
+                }
+
                 return step - firstEdge;
             }
         }
