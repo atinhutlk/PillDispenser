@@ -1,0 +1,12 @@
+# Matches the style main.c was committed in.
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+# Function braces on their own line; if/for/while/switch braces stay on the same line.
+BreakBeforeBraces: Linux
+# Keep enums one value per line.
+AllowShortEnumsOnASingleLine: false
+# 0 = no column limit: keep the line breaks as written instead of rewrapping.
+ColumnLimit: 0
+SortIncludes: Never

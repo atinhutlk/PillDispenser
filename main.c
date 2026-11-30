@@ -329,8 +329,7 @@ static int measureRevolution(void)
         {0, 0, 1, 0},
         {0, 0, 1, 1},
         {0, 0, 0, 1},
-        {1, 0, 0, 1}
-    };
+        {1, 0, 0, 1}};
     int phase = 0;
     int firstEdge = -1;
     bool previous = gpio_get(OPTO);
