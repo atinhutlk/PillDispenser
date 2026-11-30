@@ -1,0 +1,30 @@
+# CMake build output (build/ from Zed tasks, cmake-build-*/ from CLion)
+build/
+cmake-build-*/
+
+# In-source CMake leftovers, in case cmake is ever run without -B build
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+
+# Firmware artifacts produced by pico_add_extra_outputs
+*.uf2
+*.elf
+*.bin
+*.hex
+*.map
+*.dis
+*.o
+
+# clangd index cache
+.cache/
+
+# Word lock files created while the report is open
+~$*
+
+# macOS
+.DS_Store

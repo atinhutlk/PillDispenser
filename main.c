@@ -192,7 +192,7 @@ static bool testMotor(void)
         puts("Opto timeout. Check motor movement and GP28.");
     } else {
         printf("Steps per revolution: %d | Offset : %d\n",
-       steps, OFFSET_STEPS);
+               steps, OFFSET_STEPS);
     }
     return steps > 0;
 }
@@ -329,8 +329,7 @@ static int measureRevolution(void)
         {0, 0, 1, 0},
         {0, 0, 1, 1},
         {0, 0, 0, 1},
-        {1, 0, 0, 1}
-    };
+        {1, 0, 0, 1}};
     int phase = 0;
     int firstEdge = -1;
     bool previous = gpio_get(OPTO);
@@ -349,8 +348,7 @@ static int measureRevolution(void)
         if (previous && !current) {
             if (firstEdge < 0) {
                 firstEdge = step;
-            }
-            else if (step - firstEdge >= MIN_REV_STEPS) {
+            } else if (step - firstEdge >= MIN_REV_STEPS) {
                 for (int i = 0; i < OFFSET_STEPS; i++) {
                     setCoils(halfStep[phase][0], halfStep[phase][1],
                              halfStep[phase][2], halfStep[phase][3]);

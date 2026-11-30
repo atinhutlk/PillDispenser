@@ -1,0 +1,45 @@
+[
+  // ---------- Pill Dispenser ----------
+  {
+    "label": "Pill Dispenser: build",
+    "command": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "PICO_SDK_PATH": "/Users/nikolajzaharov/pico/pico-sdk",
+      "PICO_TOOLCHAIN_PATH": "/Applications/ArmGNUToolchain/13.3.rel1/arm-none-eabi"
+    },
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    // Copies the last build; run the build task first.
+    "label": "Pill Dispenser: flash (hold BOOTSEL + reset first)",
+    "command": "cp build/PillDispenser.uf2 /Volumes/RPI-RP2/ && echo 'Flashed PillDispenser'",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    // Configures and builds first, so it also works on a fresh checkout.
+    "label": "Pill Dispenser: flash via Debug Probe (OpenOCD)",
+    "command": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build && openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c 'adapter speed 5000' -c 'program build/PillDispenser.elf verify reset exit'",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "PICO_SDK_PATH": "/Users/nikolajzaharov/pico/pico-sdk",
+      "PICO_TOOLCHAIN_PATH": "/Applications/ArmGNUToolchain/13.3.rel1/arm-none-eabi"
+    },
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "Pico: serial monitor (115200)",
+    // Asks macOS which serial port belongs to the Debug Probe, since the
+    // usbmodem number changes with the USB port it's plugged into.
+    // Any older monitor left detached (e.g. its tab was closed) is quit first,
+    // since it would still be holding the port.
+    "command": "port=$(ioreg -r -c IOUSBHostDevice -n 'Debug Probe (CMSIS-DAP)' -l -w0 | grep -m1 IOCalloutDevice | cut -d'\"' -f4); if [ -n \"$port\" ]; then screen -S pico-serial -X quit >/dev/null 2>&1; screen -S pico-serial \"$port\" 115200; else echo 'Debug Probe not found - is it plugged in?'; fi",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "reveal": "always"
+  }
+]
