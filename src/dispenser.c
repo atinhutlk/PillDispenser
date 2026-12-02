@@ -9,10 +9,8 @@
 #include <stdio.h>
 
 typedef enum {
-    IDLE,
-    MEASURE,
-    READY,
-    TIMING
+    UNCALIBRATED,
+    WORKING
 } DispenserState;
 
 static DispenserState state;
@@ -22,7 +20,8 @@ static uint64_t timerStart;
 
 void initDispenser(void)
 {
-    state = IDLE;
+    // TODO: Read the state from EEPROM
+    state = UNCALIBRATED;
     ledOn = false;
     lastBlink = time_us_64();
 }
@@ -30,14 +29,22 @@ void initDispenser(void)
 void runDispenser()
 {
     switch (state) {
-    case IDLE:
+    case UNCALIBRATED:
         if (time_us_64() - lastBlink >= 250000) {
             ledOn = !ledOn;
             gpio_put(STATUS_LED, ledOn);
             lastBlink = time_us_64();
         }
         if (buttonPressed(SW0)) {
-            state = MEASURE;
+            // Calibrate the motor
+            if (testMotor()) {
+                gpio_put(STATUS_LED, 1);
+                state = READY;
+            } else {
+                ledOn = false;
+                lastBlink = time_us_64();
+                state = UNCALIBRATED;
+            }
         } else if (buttonPressed(SW1)) {
             testPiezo();
         } else if (buttonPressed(SW2)) {
@@ -45,35 +52,13 @@ void runDispenser()
         }
         break;
 
-    case MEASURE:
-        if (testMotor()) {
-            gpio_put(STATUS_LED, 1);
-            state = READY;
-        } else {
-            ledOn = false;
-            lastBlink = time_us_64();
-            state = IDLE;
-        }
-        break;
-
-    case READY:
-        if (buttonPressed(SW0)) {
-            timerStart = time_us_64();
-            gpio_put(STATUS_LED, 0);
-            puts("Timer started");
-            state = TIMING;
-        } else if (buttonPressed(SW1)) {
-            testPiezo();
-        } else if (buttonPressed(SW2)) {
-            testLoRa();
-        }
-        break;
-
-    case TIMING:
+    case WORKING:
+        timerStart = time_us_64();
+        gpio_put(STATUS_LED, 0);
+        puts("Timer started");
         if (time_us_64() - timerStart >= 30000000) {
             puts("30 seconds elapsed");
             gpio_put(STATUS_LED, 1);
-            state = READY;
         }
         break;
     }
