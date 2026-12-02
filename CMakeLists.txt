@@ -24,7 +24,12 @@ add_compile_options(-Wall
 
 # Tell CMake where to find the executable source file
 add_executable(${PROJECT_NAME}
-        main.c
+        src/main.c
+        src/button.c
+        src/lora.c
+        src/piezo.c
+        src/motor.c
+        src/dispenser.c
 )
 
 # Create map/bin/hex/uf2 files
@@ -35,6 +40,7 @@ target_link_libraries(${PROJECT_NAME}
         pico_stdlib
         hardware_pwm
         hardware_gpio
+        hardware_uart
 )
 
 # Disable usb output, enable uart output
