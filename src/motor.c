@@ -13,10 +13,8 @@ static void setCoils(bool a, bool b, bool c, bool d)
     gpio_put(MOTOR_D, d);
 }
 
-// Count half-steps between two passes of the wheel slot. Return zero on timeout.
-static int measureRevolution(void)
-{
-    const int halfStep[8][4] = {
+static void stepMotor(void) {
+    static const int halfStep[8][4] = {
         {1, 0, 0, 0},
         {1, 1, 0, 0},
         {0, 1, 0, 0},
@@ -24,20 +22,26 @@ static int measureRevolution(void)
         {0, 0, 1, 0},
         {0, 0, 1, 1},
         {0, 0, 0, 1},
-        {1, 0, 0, 1}};
-    int phase = 0;
+        {1, 0, 0, 1}
+    };
+    static int phase = 0;
+
+    setCoils(halfStep[phase][0], halfStep[phase][1],
+             halfStep[phase][2], halfStep[phase][3]);
+    sleep_ms(STEP_DELAY_MS);
+    phase = (phase + 1) % 8;
+}
+
+// Count half-steps between two passes of the wheel slot. Return zero on timeout.
+static int measureRevolution(void)
+{
+
     int firstEdge = -1;
     bool previous = gpio_get(OPTO);
 
     // Measure one turn between two falling edges at the same wheel slot.
     for (int step = 1; step <= 2 * MAX_REV_STEPS; ++step) {
-        setCoils(halfStep[phase][0], halfStep[phase][1],
-                 halfStep[phase][2], halfStep[phase][3]);
-        sleep_ms(STEP_DELAY_MS);
-        phase++;
-        if (phase == 8) {
-            phase = 0;
-        }
+        stepMotor();
 
         bool current = gpio_get(OPTO);
         if (previous && !current) {
@@ -45,10 +49,7 @@ static int measureRevolution(void)
                 firstEdge = step;
             } else if (step - firstEdge >= MIN_REV_STEPS) {
                 for (int i = 0; i < OFFSET_STEPS; i++) {
-                    setCoils(halfStep[phase][0], halfStep[phase][1],
-                             halfStep[phase][2], halfStep[phase][3]);
-                    sleep_ms(STEP_DELAY_MS);
-                    phase = (phase + 1) % 8;
+                    stepMotor();
                 }
 
                 return step - firstEdge;
@@ -64,7 +65,7 @@ static int measureRevolution(void)
 }
 
 // Run the wheel test and print the number of steps per turn.
-bool testMotor(void)
+bool calibrateMotor(void)
 {
     gpio_put(STATUS_LED, 0);
     int steps = measureRevolution();
@@ -77,4 +78,15 @@ bool testMotor(void)
                steps, OFFSET_STEPS);
     }
     return steps > 0;
+}
+
+
+void moveOneSlot(void)
+{
+    // 4096 half-steps per revolution, 8 slots
+    for (int i = 0; i < 512; i++) {
+        stepMotor();
+    }
+
+    setCoils(0, 0, 0, 0);
 }
