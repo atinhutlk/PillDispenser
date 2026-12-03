@@ -49,7 +49,6 @@ void runDispenser() {
 
         case MEASURE:
             if (calibrateMotor()) {
-                currentSlot = 0;
                 gpio_put(STATUS_LED, 1);
                 state = READY;
             } else {
