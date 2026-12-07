@@ -28,6 +28,8 @@ void initDispenser(void)
 
 void runDispenser()
 {
+    static int currentSlot;
+
     switch (state) {
     case UNCALIBRATED:
         if (time_us_64() - lastBlink >= 250000) {
@@ -37,15 +39,18 @@ void runDispenser()
         }
         if (buttonPressed(SW0)) {
             // Calibrate the motor
-            if (testMotor()) {
-                gpio_put(STATUS_LED, 1);
-                state = READY;
+            if (calibrateMotor()) {
+                currentSlot = 0;
+                timerStart = time_us_64();
+                gpio_put(STATUS_LED, 0);
+                puts("Timer started");
+                state = WORKING;
             } else {
                 ledOn = false;
                 lastBlink = time_us_64();
-                state = UNCALIBRATED;
             }
         } else if (buttonPressed(SW1)) {
+            puts("Piezo Test Started");
             testPiezo();
         } else if (buttonPressed(SW2)) {
             testLoRa();
@@ -53,12 +58,40 @@ void runDispenser()
         break;
 
     case WORKING:
-        timerStart = time_us_64();
-        gpio_put(STATUS_LED, 0);
-        puts("Timer started");
-        if (time_us_64() - timerStart >= 30000000) {
+        if (time_us_64() - timerStart >= 30000000ULL) {
+            timerStart += 30000000ULL;
             puts("30 seconds elapsed");
             gpio_put(STATUS_LED, 1);
+
+            startDropCheck();
+            moveOneSlot();
+            currentSlot++;
+            sleep_ms(200);
+
+            bool dropDetected = wasDropped();
+
+            printf("Slot %d | %s\n", currentSlot,
+                   dropDetected ? "DROP" : "NO DROP");
+
+            gpio_put(STATUS_LED, 0);
+
+            if (!dropDetected) {
+                for (int i = 0; i < 5; i++) {
+                    sleep_ms(200);
+                    gpio_put(STATUS_LED, 1);
+                    sleep_ms(200);
+                    gpio_put(STATUS_LED, 0);
+                }
+            }
+
+            if (currentSlot == 7) {
+                puts("Cycle complete");
+                ledOn = false;
+                sleep_ms(1000);
+                puts("Return to UNCALIBRATED State");
+                lastBlink = time_us_64();
+                state = UNCALIBRATED;
+            }
         }
         break;
     }

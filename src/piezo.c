@@ -1,21 +1,27 @@
 #include "pico/stdlib.h"
 #include "pins.h"
 #include <stdio.h>
+#include "piezo.h"
+#include "hardware/structs/io_bank0.h"
 
-// Count falling edges from the piezo for five seconds.
+// Check pulse from the piezo for five seconds.
 void testPiezo(void)
 {
-    bool previous = gpio_get(PIEZO);
     gpio_put(PIEZO_LED, 1);
-    unsigned edges = 0;
-    uint64_t start = time_us_64();
-    while (time_us_64() - start < 5000000) {
-        bool current = gpio_get(PIEZO);
-        if (previous && !current) {
-            ++edges;
-        }
-        previous = current;
-    }
+    startDropCheck();
+    sleep_ms(5000);
+    bool detected = wasDropped();
     gpio_put(PIEZO_LED, 0);
-    printf("Piezo falling edges observed: %u\n", edges);
+
+    puts(detected ? "Piezo detected" : "No pulse detected");
+}
+
+void startDropCheck(void)
+{
+    gpio_acknowledge_irq(PIEZO, GPIO_IRQ_EDGE_FALL);
+}
+
+bool wasDropped(void)
+{
+    return (io_bank0_hw->intr[3] & IO_BANK0_INTR3_GPIO27_EDGE_LOW_BITS) != 0;
 }
