@@ -1,206 +1,207 @@
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 #include "pico/stdlib.h"
 #include "pins.h"
+#include "config.h"
+#include "led.h"
 #include "button.h"
 #include "piezo.h"
 #include "lora.h"
-#include "led.h"
 #include "motor.h"
-#include "eeprom.h"
-#include "crc.h"
 #include <stdio.h>
 
-typedef enum {
-    UNCALIBRATED,
-    DISPENSING
-} DispenserState;
+#include "dispenser.h"
 
-typedef struct {
-    uint8_t magic;
-    DispenserState state;
-    bool turning;
-    bool dropped;
-    uint8_t currentSlot;
-    uint32_t seq;
-    uint16_t crc;
-} SavedState;
-
-static DispenserState state;
-static int currentSlot;
-static bool turning;
-static uint32_t seq; // save counter, highest is the newest save
-static uint64_t timerStart;
-
-static uint16_t slotAddr(uint32_t n)
+static void storageFault(Dispenser *device)
 {
-    return STATE_BASE_ADDR + (n % STATE_SLOTS) * 64;
+    stopMotor();
+    device->storageError = true;
+    ledSet(true);
+    puts("EEPROM error. Motor stopped. Check storage before restarting.");
 }
 
-static bool isValid(const SavedState *s)
+static bool setPhase(Dispenser *device, Phase phase)
 {
-    return s->magic == STATE_MAGIC &&
-           s->crc == crc16((const uint8_t *)s, offsetof(SavedState, crc));
-}
-
-static void saveState(void)
-{
-    SavedState s;
-    memset(&s, 0, sizeof s);
-    seq++;
-    s.magic = STATE_MAGIC;
-    s.state = state;
-    s.currentSlot = currentSlot;
-    s.turning = turning;
-    s.seq = seq;
-    s.crc = crc16((const uint8_t *)&s, offsetof(SavedState, crc));
-    if (!eepromWrite(slotAddr(seq), &s, sizeof s)) {
-        puts("EEPROM write failed");
+    device->cycle.phase = phase;
+    if (saveCycle(&device->cycle)) {
+        return true;
     }
+    storageFault(device);
+    return false;
 }
 
-static bool loadState(void)
+static void stopRecovery(Dispenser *device)
 {
-    SavedState s, best;
-    bool found = false;
-    for (int i = 0; i < STATE_SLOTS; i++) {
-        if (eepromRead(slotAddr(i), &s, sizeof s) && isValid(&s) &&
-            (!found || s.seq > best.seq)) {
-            best = s;
-            found = true;
-        }
-    }
-    if (!found) {
-        return false;
-    }
-    state = best.state;
-    currentSlot = best.currentSlot;
-    turning = best.turning;
-    seq = best.seq;
-    return true;
+    stopMotor();
+    setPhase(device, RECOVERING);
+    puts("Empty wheel, then press SW0 to recalibrate.");
 }
 
-// Power died while moving from currentSlot to currentSlot + 1.
-static void recoverMidTurn(void)
+void initDispenser(Dispenser *device)
 {
-    puts("Power lost mid-turn, recovering");
-
-    // Wheel is at most (currentSlot + 1) slots past slot 0; allow a bit extra for the notch
-    int maxSteps = (currentSlot + 1) * STEPS_PER_SLOT + STEPS_PER_SLOT / 2;
-
-    // Turn backwards until it finds the opto notch
-    if (!homeBackward(maxSteps)) {
-        puts("Recovery failed: opto not found");
-        state = UNCALIBRATED;
-        currentSlot = 0;
-        turning = false;
-        saveState();
+    storageInit();
+    ReadResult result = loadCycle(&device->cycle);
+    if (result == RECORD_ERROR) {
+        storageFault(device);
         return;
     }
-
-    // back over the already-empty compartments
-    moveSlots(currentSlot);
-    startDropCheck();
-    moveSlots(1); // finish the interrupted dispense
-    sleep_ms(DROP_WAIT_MS);
-    bool dropped = wasDropped();
-
-    currentSlot++;
-    turning = false;
-    saveState();
-    printf("Recovered | Slot %d | %s\n", currentSlot, dropped ? "DROP" : "NO DROP");
-
-    if (currentSlot == PILL_COUNT) {
-        puts("Cycle complete");
-        state = UNCALIBRATED;
-        currentSlot = 0;
-        saveState();
-    }
-}
-
-void initDispenser(void)
-{
-    eepromInit();
-    if (!loadState() || state != DISPENSING) {
-        state = UNCALIBRATED;
-        currentSlot = 0;
-        turning = false;
-    } else if (turning) {
-        puts("Power lost mid-turn");
-        recoverMidTurn();
-    } else {
-        printf("Resuming at slot %d\n", currentSlot);
-    }
     ledBlinkStart();
-    timerStart = time_us_64();
+    device->timerStart = time_us_64();
+    if (result == RECORD_EMPTY) {
+        puts("Press SW0 to calibrate.");
+        return;
+    }
+    if (device->cycle.phase == READY) {
+        puts("Ready. Press SW0 to start.");
+    } else if (device->cycle.phase == IDLE) {
+        puts("Press SW0 to calibrate.");
+    } else if (device->cycle.phase == TIMING) {
+        printf("Resuming. Slot %u in 30 seconds.\n", device->cycle.slotsUsed + 1u);
+    } else if (device->cycle.phase == LEAVE_OPENING || device->cycle.phase == ENTER_OPENING) {
+        printf("Resuming alignment to slot %u.\n", (unsigned)device->cycle.slotsUsed);
+    }
+    ledSet(device->cycle.phase == READY);
+    if (device->cycle.phase == MEASURE || device->cycle.phase == RECOVERING) {
+        stopRecovery(device);
+    }
 }
 
-void runDispenser(void)
+void runDispenser(Dispenser *device)
 {
-    switch (state) {
-    case UNCALIBRATED:
+    if (device->storageError) {
+        return;
+    }
+    Phase state = device->cycle.phase;
+    int currentSlot = device->cycle.slotsUsed;
+
+    // Blink while waiting for SW0 to start calibration.
+    if (state == IDLE || state == RECOVERING) {
         ledBlinkUpdate();
-        if (buttonPressed(SW0)) {
-            if (calibrateMotor()) {
-                currentSlot = 0;
-                turning = false;
-                state = DISPENSING;
-                saveState(); // SAVE: calibrated, slot 0
-                timerStart = time_us_64();
-                gpio_put(STATUS_LED, 0);
-                puts("Timer started");
-            } else {
-                // Restart blinking
-                ledBlinkStart();
+    }
+
+    switch (state) {
+        case IDLE:
+            if (buttonPressed(SW0)) {
+                setPhase(device, MEASURE);
+            } else if (buttonPressed(SW1)) {
+                puts("Piezo Test Started");
+                testPiezo();
+            } else if (buttonPressed(SW2)) {
+                testLoRa();
             }
-        } else if (buttonPressed(SW1)) {
-            puts("Piezo Test Started");
-            testPiezo();
-        } else if (buttonPressed(SW2)) {
-            testLoRa();
-        }
-        break;
+            break;
 
-    case DISPENSING:
-        if (time_us_64() - timerStart >= 30000000ULL) {
-            timerStart += 30000000ULL;
-            puts("30 seconds elapsed");
-            gpio_put(STATUS_LED, 1);
+        case MEASURE:
+            puts("Calibrating wheel.");
+            if (calibrateMotor()) {
+                ledSet(true);
+                if (setPhase(device, READY)) {
+                    puts("Ready. Press SW0 to start.");
+                }
+            } else {
+                ledBlinkStart();
+                setPhase(device, IDLE);
+            }
+            break;
 
-            turning = true;
-            saveState(); // SAVE: about to move
+        case READY:
+            if (buttonPressed(SW0)) {
+                device->cycle.slotsUsed = 0;
+                device->cycle.drops = 0;
+                if (!setPhase(device, TIMING)) {
+                    break;
+                }
+                device->timerStart = time_us_64();
+                ledSet(false);
+                puts("Cycle started. Slot 1 in 30 seconds.");
+            } else if (buttonPressed(SW1)) {
+                testPiezo();
+            } else if (buttonPressed(SW2)) {
+                testLoRa();
+            }
+            break;
 
-            startDropCheck();
-            moveOneSlot();
-            currentSlot++;
-            turning = false;
-            saveState(); // SAVE: move finished
+        case TIMING:
+            if (time_us_64() - device->timerStart >= DISPENSE_INTERVAL_US) {
+                device->timerStart += DISPENSE_INTERVAL_US;
+                ledSet(true);
 
-            sleep_ms(200);
-            bool dropDetected = wasDropped();
-            printf("Slot %d | %s\n", currentSlot,
-                   dropDetected ? "DROP" : "NO DROP");
-            gpio_put(STATUS_LED, 0);
+                if (!setPhase(device, MOVING)) {
+                    break;
+                }
+                startDropCheck();
+                moveOneSlot();
+                sleep_ms(DROP_WAIT_MS);
 
-            if (!dropDetected) {
-                for (int i = 0; i < 5; i++) {
-                    sleep_ms(200);
-                    gpio_put(STATUS_LED, 1);
-                    sleep_ms(200);
-                    gpio_put(STATUS_LED, 0);
+                bool dropDetected = wasDropped();
+                if (dropDetected) {
+                    device->cycle.drops |= 1u << currentSlot;
+                }
+                currentSlot++;
+                device->cycle.slotsUsed = currentSlot;
+                if (currentSlot == PILL_COUNT) {
+                    setPhase(device, IDLE);
+                } else {
+                    setPhase(device, TIMING);
+                }
+                if (device->storageError) {
+                    break;
+                }
+
+                printf("Slot %d | %s\n", currentSlot, dropDetected ? "DROP" : "NO DROP");
+                ledSet(false);
+
+                if (!dropDetected) {
+                    ledFlash(NO_DROP_BLINKS);
+                }
+
+                if (currentSlot == PILL_COUNT) {
+                    puts("Cycle complete. Press SW0 to calibrate.");
+                    sleep_ms(1000);
+                    ledBlinkStart();
                 }
             }
+            break;
 
-            if (currentSlot == 7) {
-                puts("Cycle complete");
-                state = UNCALIBRATED;
-                currentSlot = 0;
-                saveState(); // SAVE: back to uncalibrated
-                puts("Return to UNCALIBRATED State");
-                ledBlinkStart();
+        // A restart during a turn leaves MOVING in EEPROM.
+        case MOVING:
+            printf("Slot %d interrupted. Drop outcome unknown.\n", currentSlot + 1);
+            printf("Realigning to slot %d.\n", currentSlot);
+            if (findOpening(currentSlot)) {
+                setPhase(device, LEAVE_OPENING);
+            } else {
+                stopRecovery(device);
             }
-        }
-        break;
+            break;
+
+        case LEAVE_OPENING:
+            if (leaveOpening()) {
+                setPhase(device, ENTER_OPENING);
+            } else {
+                stopRecovery(device);
+            }
+            break;
+
+        case ENTER_OPENING:
+            if (!enterOpening()) {
+                stopRecovery(device);
+                break;
+            }
+            // If power fails during alignment, start from the opto opening again.
+            if (setPhase(device, MOVING)) {
+                alignUsedSlot(currentSlot);
+                if (setPhase(device, TIMING)) {
+                    device->timerStart = time_us_64();
+                    printf("Aligned at slot %d. Slot %d will run in 30 seconds.\n",
+                           currentSlot, currentSlot + 1);
+                }
+            }
+            break;
+
+        case RECOVERING:
+            if (buttonPressed(SW0)) {
+                setPhase(device, MEASURE);
+            }
+            break;
     }
 }

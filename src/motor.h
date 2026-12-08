@@ -2,5 +2,8 @@
 
 bool calibrateMotor(void);
 void moveOneSlot(void);
-bool homeBackward(int maxSteps);
-void moveSlots(int count);
+bool findOpening(unsigned completedSlots);
+bool leaveOpening(void);
+bool enterOpening(void);
+void alignUsedSlot(unsigned completedSlots);
+void stopMotor(void);

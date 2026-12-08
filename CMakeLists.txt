@@ -25,6 +25,8 @@ add_compile_options(-Wall
 # Tell CMake where to find the executable source file
 add_executable(${PROJECT_NAME}
         src/main.c
+        src/reset.c
+        src/storage.c
         src/button.c
         src/crc.c
         src/eeprom.c
@@ -45,6 +47,7 @@ target_link_libraries(${PROJECT_NAME}
         hardware_gpio
         hardware_uart
         hardware_i2c
+        hardware_watchdog
 )
 
 # Disable usb output, enable uart output
