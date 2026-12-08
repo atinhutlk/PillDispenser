@@ -14,3 +14,5 @@
 #define LORA_RX 5
 #define OPTO 28
 #define STATUS_LED 20
+#define EEPROM_SDA 16
+#define EEPROM_SCL 17
