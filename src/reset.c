@@ -47,5 +47,6 @@ void initReset(void)
         }
         watchdog_hw->scratch[0] = 0;
         puts("Reset complete. Saved cycle cleared.");
+        puts("Take the leftover medicines out before continue!!!!!!");
     }
 }
