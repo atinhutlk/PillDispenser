@@ -4,7 +4,7 @@
 #include "hardware/uart.h"
 #include "config.h"
 #include "pins.h"
-#include "motor.h"
+#include "reset.h"
 #include "dispenser.h"
 
 // Set up the buttons, LEDs, motor, sensors and LoRa UART.
@@ -63,10 +63,14 @@ static void configHardware(void)
 int main(void)
 {
     configHardware();
-    initDispenser();
+
+    initReset();
+
+    Dispenser device = {0};
+    initDispenser(&device);
 
     while (true) {
-        runDispenser();
+        runDispenser(&device);
         sleep_ms(5);
     }
 }

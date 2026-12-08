@@ -16,3 +16,5 @@
 #define STATUS_LED 20
 #define EEPROM_SDA 16
 #define EEPROM_SCL 17
+
+#define ENCODER_SW 12

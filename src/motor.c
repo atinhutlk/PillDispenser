@@ -1,8 +1,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include "config.h"
+#include "motor.h"
 #include "pins.h"
-#include "led.h"
 #include "pico/stdlib.h"
 
 // Turn each of the four motor coils on or off.
@@ -14,8 +14,7 @@ static void setCoils(bool a, bool b, bool c, bool d)
     gpio_put(MOTOR_D, d);
 }
 
-static void stepMotor(bool forward)
-{
+static void stepMotor(int direction) {
     static const int halfStep[8][4] = {
         {1, 0, 0, 0},
         {1, 1, 0, 0},
@@ -24,10 +23,15 @@ static void stepMotor(bool forward)
         {0, 0, 1, 0},
         {0, 0, 1, 1},
         {0, 0, 0, 1},
-        {1, 0, 0, 1}};
-    static int phase = 0;
+        {1, 0, 0, 1}
+    };
+    static int phase = -1;
+    if (phase < 0) {
+        phase = 0;
+    } else {
+        phase = (phase + direction + 8) % 8;
+    }
 
-    phase = forward ? (phase + 1) % 8 : (phase + 7) % 8;
     setCoils(halfStep[phase][0], halfStep[phase][1],
              halfStep[phase][2], halfStep[phase][3]);
     sleep_ms(STEP_DELAY_MS);
@@ -42,7 +46,7 @@ static int measureRevolution(void)
 
     // Measure one turn between two falling edges at the same wheel slot.
     for (int step = 1; step <= 2 * MAX_REV_STEPS; ++step) {
-        stepMotor(true);
+        stepMotor(1);
 
         bool current = gpio_get(OPTO);
         if (previous && !current) {
@@ -50,7 +54,7 @@ static int measureRevolution(void)
                 firstEdge = step;
             } else if (step - firstEdge >= MIN_REV_STEPS) {
                 for (int i = 0; i < OFFSET_STEPS; i++) {
-                    stepMotor(true);
+                    stepMotor(1);
                 }
 
                 return step - firstEdge;
@@ -68,7 +72,7 @@ static int measureRevolution(void)
 // Run the wheel test and print the number of steps per turn.
 bool calibrateMotor(void)
 {
-    ledSet(false);
+    gpio_put(STATUS_LED, 0);
     int steps = measureRevolution();
     setCoils(0, 0, 0, 0);
 
@@ -84,61 +88,56 @@ bool calibrateMotor(void)
 void moveOneSlot(void)
 {
     // 4096 half-steps per revolution, 8 slots
-    for (int i = 0; i < 512; i++) {
-        stepMotor(true);
+    for (int i = 0; i < STEPS_PER_SLOT; i++) {
+        stepMotor(1);
     }
 
     setCoils(0, 0, 0, 0);
 }
-
-// Turn backwards past the opto notch, then forward to slot 0.
-// Returns false if the notch isn't found within maxSteps.
-bool homeBackward(int maxSteps)
+// Move only as far as the expected opto edge. Stop on a missing edge.
+static bool seekOpto(bool level, int direction, int limit)
 {
-    bool seenNotch = false;
-    int step = 0;
-
-    // 1. Back up until we've been in the notch and come out the far side
-    for (; step < maxSteps; step++) {
-        stepMotor(false);
-        if (!gpio_get(OPTO)) {
-            seenNotch = true;
-        } else if (seenNotch) {
-            break;
+    int steps = 0;
+    while (gpio_get(OPTO) != level) {
+        if (steps == limit) {
+            stopMotor();
+            printf("Opto timeout: expected GP28=%d after %d steps (dir %d)\n",
+                   level, steps, direction);
+            return false;
         }
+        stepMotor(direction);
+        steps++;
     }
-    if (!seenNotch || step == maxSteps) {
-        setCoils(0, 0, 0, 0);
-        return false;
-    }
-
-    // 2. Creep forward to the falling edge calibration uses
-    bool previous = gpio_get(OPTO);
-    for (step = 0; step < STEPS_PER_SLOT; step++) {
-        stepMotor(true);
-        bool current = gpio_get(OPTO);
-        if (previous && !current) {
-            break;
-        }
-        previous = current;
-    }
-    if (step == STEPS_PER_SLOT) {
-        setCoils(0, 0, 0, 0);
-        return false;
-    }
-
-    // 3. Same offset as calibration -> slot 0 lines up with the hole
-    for (int i = 0; i < OFFSET_STEPS; i++) {
-        stepMotor(true);
-    }
-    setCoils(0, 0, 0, 0);
     return true;
 }
 
-void moveSlots(int count)
+bool findOpening(unsigned completedSlots)
 {
-    for (int i = 0; i < count * STEPS_PER_SLOT; i++) {
-        stepMotor(true);
+    int limit = (completedSlots + 1) * STEPS_PER_SLOT + OFFSET_STEPS + 32;
+    return seekOpto(false, -1, limit);
+}
+
+bool leaveOpening(void)
+{
+    return seekOpto(true, -1, STEPS_PER_SLOT);
+}
+
+bool enterOpening(void)
+{
+    // Allow for gear play after changing direction. Keep the search shorter than one slot.
+    return seekOpto(false, 1, 128);
+}
+
+void alignUsedSlot(unsigned completedSlots)
+{
+    int steps = OFFSET_STEPS + completedSlots * STEPS_PER_SLOT;
+    for (int i = 0; i < steps; i++) {
+        stepMotor(1);
     }
+    stopMotor();
+}
+
+void stopMotor(void)
+{
     setCoils(0, 0, 0, 0);
 }
