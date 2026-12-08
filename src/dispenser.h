@@ -1,1 +1,2 @@
+void initDispenser();
 void runDispenser();

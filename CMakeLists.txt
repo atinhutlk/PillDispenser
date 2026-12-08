@@ -26,7 +26,10 @@ add_compile_options(-Wall
 add_executable(${PROJECT_NAME}
         src/main.c
         src/button.c
+        src/crc.c
+        src/eeprom.c
         src/lora.c
+        src/led.c
         src/piezo.c
         src/motor.c
         src/dispenser.c
@@ -41,6 +44,7 @@ target_link_libraries(${PROJECT_NAME}
         hardware_pwm
         hardware_gpio
         hardware_uart
+        hardware_i2c
 )
 
 # Disable usb output, enable uart output

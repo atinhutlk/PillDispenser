@@ -63,6 +63,7 @@ static void configHardware(void)
 int main(void)
 {
     configHardware();
+    initDispenser();
 
     while (true) {
         runDispenser();
