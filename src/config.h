@@ -34,6 +34,10 @@
 #define STATE_SLOTS 8
 #define STATE_BASE_ADDR (EEPROM_SIZE - STATE_SLOTS * EEPROM_PAGE_SIZE) // 0x7E00
 
+// LoRa
+#define LORA_JOIN_TRIES 5
+// Attention! The app key is defined in a separate lora_key.h file
+
 #if STATE_BASE_ADDR % EEPROM_PAGE_SIZE != 0
 #error "STATE_BASE_ADDR must be page-aligned"
 #endif

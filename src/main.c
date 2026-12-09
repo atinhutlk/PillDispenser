@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include "lora.h"
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
 #include "config.h"
@@ -63,6 +64,9 @@ static void configHardware(void)
 int main(void)
 {
     configHardware();
+
+    loraInit();
+    loraSend("BOOT");
 
     initReset();
 

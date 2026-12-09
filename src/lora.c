@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdint.h>
 #include "config.h"
 #include "pins.h"
 #include "hardware/uart.h"
@@ -7,34 +8,40 @@
 #include "lora.h"
 #include <stdio.h>
 #include <ctype.h>
+#include "lora_key.h"
 
-// Send an AT command and wait up to 500 ms for the expected reply.
-bool sendCommand(const char *command, const char *prefix, char line[REPLY_SIZE])
+static bool joined = false;
+
+// Read one non-empty line, or give up at the deadline.
+static bool readLine(char line[REPLY_SIZE], uint64_t deadline)
 {
-    uart_puts(LORA_UART, command);
-    uart_puts(LORA_UART, "\r\n");
     size_t used = 0;
-    bool overflow = false;
-    uint64_t start = time_us_64();
-    while (time_us_64() - start < 500000) {
-        if (!uart_is_readable(LORA_UART)) {
+    while (time_us_64() < deadline) {
+        if (!uart_is_readable(LORA_UART))
             continue;
-        }
         char ch = uart_getc(LORA_UART);
         if (ch == '\r' || ch == '\n') {
+            if (used == 0)
+                continue;
             line[used] = '\0';
-            if (!overflow && strncmp(line, prefix, strlen(prefix)) == 0) {
-
-                return true;
-            }
-            used = 0;
-            overflow = false;
-        } else if (used < REPLY_SIZE - 1) {
-            line[used] = ch;
-            used++;
-        } else {
-            overflow = true;
+            return true;
         }
+        if (used < REPLY_SIZE - 1)
+            line[used++] = ch;
+    }
+    return false;
+}
+
+bool sendCommand(const char *command, const char *prefix, char line[REPLY_SIZE], uint32_t timeoutMs)
+{
+    while (uart_is_readable(LORA_UART))
+        uart_getc(LORA_UART); // drop stale replies
+    uart_puts(LORA_UART, command);
+    uart_puts(LORA_UART, "\r\n");
+    uint64_t deadline = time_us_64() + timeoutMs * 1000ull;
+    while (readLine(line, deadline)) {
+        if (strncmp(line, prefix, strlen(prefix)) == 0)
+            return true;
     }
     return false;
 }
@@ -79,7 +86,7 @@ void testLoRa(void)
     gpio_put(LORA_LED, 1);
     bool connected = false;
     for (int attempt = 0; attempt < 5; attempt++) {
-        if (sendCommand("AT", "+AT: OK", reply) && strcmp(reply, "+AT: OK") == 0) {
+        if (sendCommand("AT", "+AT: OK", reply, 1000) && strcmp(reply, "+AT: OK") == 0) {
             connected = true;
             break;
         }
@@ -88,11 +95,11 @@ void testLoRa(void)
         puts("module not responding");
     } else {
         puts("Connected to LoRa module");
-        if (!sendCommand("AT+VER", "+VER:", reply)) {
+        if (!sendCommand("AT+VER", "+VER:", reply, 1000)) {
             puts("Module stopped responding");
         } else {
             puts(reply);
-            if (!sendCommand("AT+ID=DevEui", idPrefix, reply)) {
+            if (!sendCommand("AT+ID=DevEui", idPrefix, reply, 1000)) {
                 puts("Module stopped responding");
             } else if (!printDevEui(reply + strlen(idPrefix))) {
                 puts("Invalid DevEUI");
@@ -100,4 +107,61 @@ void testLoRa(void)
         }
     }
     gpio_put(LORA_LED, 0);
+}
+
+static bool joinOnce(void)
+{
+    char line[REPLY_SIZE];
+    bool ok = false;
+    if (!sendCommand("AT+JOIN", "+JOIN:", line, 1000))
+        return false;
+    uint64_t deadline = time_us_64() + 20000000ull;
+    do {
+        puts(line);
+        if (strstr(line, "joined"))
+            ok = true; // "Network joined" / "Joined already"
+        if (strstr(line, "Done") || strstr(line, "already"))
+            return ok;
+    } while (readLine(line, deadline));
+    return false;
+}
+
+bool loraInit(void)
+{
+    char r[REPLY_SIZE];
+    bool alive = false;
+    for (int i = 0; i < 5 && !alive; i++)
+        alive = sendCommand("AT", "+AT: OK", r, 500);
+    if (!alive) {
+        puts("LoRa module not responding");
+        return false;
+    }
+
+    if (!sendCommand("AT+MODE=LWOTAA", "+MODE: LWOTAA", r, 1000) ||
+        !sendCommand("AT+KEY=APPKEY,\"" LORA_APPKEY "\"", "+KEY: APPKEY", r, 1000) ||
+        !sendCommand("AT+CLASS=A", "+CLASS: A", r, 1000) ||
+        !sendCommand("AT+PORT=8", "+PORT: 8", r, 1000)) {
+        puts("LoRa setup failed");
+        return false;
+    }
+    for (int i = 0; i < LORA_JOIN_TRIES && !joined; i++)
+        joined = joinOnce();
+    puts(joined ? "LoRa joined" : "LoRa join failed");
+    return joined;
+}
+
+bool loraSend(const char *text)
+{
+    if (!joined)
+        return false;
+    char cmd[REPLY_SIZE], line[REPLY_SIZE];
+    snprintf(cmd, sizeof cmd, "AT+MSG=\"%s\"", text);
+    if (!sendCommand(cmd, "+MSG: Start", line, 1000))
+        return false;
+    uint64_t deadline = time_us_64() + 15000000ull;
+    while (readLine(line, deadline)) {
+        if (strcmp(line, "+MSG: Done") == 0)
+            return true;
+    }
+    return false;
 }
