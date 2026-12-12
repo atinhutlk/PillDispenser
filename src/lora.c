@@ -118,7 +118,7 @@ static bool joinOnce(void)
     uint64_t deadline = time_us_64() + 20000000ull;
     do {
         puts(line);
-        if (strstr(line, "joined"))
+        if (strstr(line, "Network joined") || strstr(line, "Joined already"))
             ok = true; // "Network joined" / "Joined already"
         if (strstr(line, "Done") || strstr(line, "already"))
             return ok;

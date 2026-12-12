@@ -35,6 +35,7 @@ add_executable(${PROJECT_NAME}
         src/piezo.c
         src/motor.c
         src/dispenser.c
+        src/lora_key.h
 )
 
 # Create map/bin/hex/uf2 files
